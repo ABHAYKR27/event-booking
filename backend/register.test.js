@@ -33,3 +33,33 @@ test("registers a customer and saves a hashed password", async () => {
     assert.ok(savedUser, "The customer should exist in MongoDB");
     assert.ok(await bcrypt.compare(password, savedUser.passwordHash));
 });
+
+
+test("rejects a second registration with the same email", async () => {
+    const duplicateEmail = `repeat-${randomUUID()}@example.test`;
+    const customer = { email: duplicateEmail, password: "PracticePass123" };
+
+    try {
+        const first = await request(app)
+            .post("/api/auth/register")
+            .send(customer);
+
+        assert.equal(first.status, 201);
+
+        const second = await request(app)
+            .post("/api/auth/register")
+            .send(customer);
+
+        assert.equal(second.status, 409);
+
+        const count = await mongoose.connection
+            .collection("users")
+            .countDocuments({ email: duplicateEmail });
+
+        assert.equal(count, 1);
+    } finally {
+        await mongoose.connection
+            .collection("users")
+            .deleteMany({ email: duplicateEmail });
+    }
+});
