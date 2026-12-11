@@ -1,122 +1,81 @@
 import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import Auth from './Auth'
+import Events from './Events'
+import Bookings from './Bookings'
+import Admin from './Admin'
+import { firstEvent, demoUsers, canBook, changeSeats, hasStarted } from './model.mjs'
+import './booking.css'
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [page, setPage] = useState('Events')
+  const [users, setUsers] = useState(demoUsers)
+  const [user, setUser] = useState(null)
+  const [events, setEvents] = useState([firstEvent])
+  const [bookings, setBookings] = useState([])
+  const [message, setMessage] = useState('')
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+  function openPage(name) {
+    setPage(name)
+    setMessage('')
+  }
 
-      <div className="ticks"></div>
+  function bookTickets(event, tickets) {
+    if (!canBook(event, tickets)) {
+      setMessage('Choose a valid quantity for an upcoming event.')
+      return
+    }
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+    const newBooking = {
+      id: crypto.randomUUID(),
+      eventId: event.id,
+      eventName: event.name,
+      email: user.email,
+      tickets: tickets,
+      total: Math.round(event.price * 100) * tickets / 100,
+      bookedAt: new Date().toISOString(),
+      status: 'Confirmed'
+    }
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+    setBookings([...bookings, newBooking])
+    setEvents(changeSeats(events, event.id, -tickets))
+    setMessage('Booking confirmed. Open My Bookings to see it.')
+  }
+
+  function cancelBooking(booking) {
+    const event = events.find(item => item.id === booking.eventId)
+    if (!event || hasStarted(event)) return
+    if (booking.email !== user.email || booking.status !== 'Confirmed') return
+
+    const updated = bookings.map(item => {
+      if (item.id === booking.id) return { ...item, status: 'Cancelled' }
+      return item
+    })
+
+    setBookings(updated)
+    setEvents(changeSeats(events, event.id, booking.tickets))
+    setMessage('Booking cancelled. Seats returned.')
+  }
+
+  if (!user) {
+    return <Auth users={users} onLogin={setUser}
+      onRegister={account => setUsers([...users, account])} />
+  }
+
+  return <main>
+    <header>
+      <strong>Event Booking</strong>
+      <nav>
+        <button onClick={() => openPage('Events')}>Events</button>
+        <button onClick={() => openPage('Bookings')}>My Bookings</button>
+        {user.role === 'admin' && <button onClick={() => openPage('Admin')}>Manage Events</button>}
+        <button onClick={() => { setUser(null); openPage('Events') }}>Log out</button>
+      </nav>
+    </header>
+    {message && <p role="status">{message}</p>}
+    {page === 'Events' && <Events events={events} onBook={bookTickets} />}
+    {page === 'Bookings' && <Bookings events={events}
+      bookings={bookings.filter(item => item.email === user.email)} onCancel={cancelBooking} />}
+    {page === 'Admin' && user.role === 'admin' && <Admin events={events}
+      setEvents={setEvents} bookings={bookings} />}
+  </main>
 }
-
-export default App
