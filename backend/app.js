@@ -49,43 +49,41 @@ app.post("/api/auth/register", async (req, res) => {
 });
 
 app.post("/api/auth/login", async (req, res) => {
-  try {
     const { email, password } = req.body || {};
 
     if (typeof email !== "string" || typeof password !== "string") {
-      return res.status(400).json({ message: "Email and password are required." });
+        return res.status(400).json({ message: "Email and password are required." });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
-
-    if (!user) {
-      return res.status(401).json({ message: "Invalid email or password." });
+    if (Buffer.byteLength(password, "utf8") > 72) {
+        return res.status(401).json({ message: "Invalid email or password." });
     }
 
-    const isValidPassword = await bcrypt.compare(password, user.passwordHash);
-    if (!isValidPassword) {
-      return res.status(401).json({ message: "Invalid email or password." });
+    try {
+        const user = await User.findOne({
+            email: email.trim().toLowerCase()
+        });
+
+        if (!user) {
+            return res.status(401).json({ message: "Invalid email or password." });
+        }
+
+        const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+
+        if (!passwordMatches) {
+            return res.status(401).json({ message: "Invalid email or password." });
+        }
+
+        const token = jwt.sign(
+            { sub: user.id, role: user.role },
+            process.env.JWT_SECRET,
+            { algorithm: "HS256", expiresIn: "1h" }
+        );
+
+        return res.status(200).json({ token });
+    } catch (error) {
+        return res.status(500).json({ message: "Could not complete login." });
     }
-
-    const secret = process.env.JWT_SECRET || "dev_jwt_secret_change_me";
-    const token = jwt.sign(
-      { sub: user._id.toString(), email: user.email, role: user.role },
-      secret,
-      { expiresIn: "1h" }
-    );
-
-    return res.status(200).json({
-      token,
-      user: {
-        id: user._id,
-        email: user.email,
-        role: user.role,
-      },
-    });
-  } catch (error) {
-    return res.status(500).json({ message: "Unable to login." });
-  }
 });
 
 module.exports = app;
