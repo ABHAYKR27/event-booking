@@ -1,5 +1,6 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 const User = require("./models/User"); // agar file backend/User.js hai toh "./User" kar dein
 
 const app = express();
@@ -44,6 +45,46 @@ app.post("/api/auth/register", async (req, res) => {
       return res.status(409).json({ message: "An account with this email already exists." });
     }
     return res.status(500).json({ message: "Unable to register user." });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.status(400).json({ message: "Email and password are required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail });
+
+    if (!user) {
+      return res.status(401).json({ message: "Invalid email or password." });
+    }
+
+    const isValidPassword = await bcrypt.compare(password, user.passwordHash);
+    if (!isValidPassword) {
+      return res.status(401).json({ message: "Invalid email or password." });
+    }
+
+    const secret = process.env.JWT_SECRET || "dev_jwt_secret_change_me";
+    const token = jwt.sign(
+      { sub: user._id.toString(), email: user.email, role: user.role },
+      secret,
+      { expiresIn: "1h" }
+    );
+
+    return res.status(200).json({
+      token,
+      user: {
+        id: user._id,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ message: "Unable to login." });
   }
 });
 
