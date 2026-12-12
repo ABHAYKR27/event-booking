@@ -429,3 +429,66 @@ test("a customer cannot cancel after the event starts", async (t) => {
 
     assert.equal(booking.status, "confirmed");
 });
+
+test("event search combines text, date and price filters", async (t) => {
+    const day = "2099-06-15";
+    const name = `Campus Fest ${randomUUID()}`;
+    const codes = [];
+
+    t.after(() => mongoose.connection.collection("events")
+        .deleteMany({ code: { $in: codes } }));
+
+    async function addSearchEvent(venue, price, starts) {
+        const event = {
+            ...makeEvent(),
+            name,
+            venue,
+            price,
+            starts
+        };
+
+        codes.push(event.code);
+        const response = await createEvent(event, makeAdminToken());
+        assert.equal(response.status, 201);
+        return event.code;
+    }
+
+    const expectedCode = await addSearchEvent("Kolkata", 500, `${day}T18:00:00Z`);
+    await addSearchEvent("Delhi", 500, `${day}T18:00:00Z`);
+    await addSearchEvent("Kolkata", 600, `${day}T18:00:00Z`);
+    await addSearchEvent("Kolkata", 500, "2099-06-16T09:00:00Z");
+
+    const response = await request(app)
+        .get("/api/events/search")
+        .set("Authorization", `Bearer ${token}`)
+        .query({
+            name: name.toLowerCase(),
+            venue: "kolkata",
+            category: "concert",
+            from: day,
+            to: day,
+            min: "500",
+            max: "500"
+        });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.map(event => event.code), [expectedCode]);
+});
+
+test("event search rejects an invalid price or date range", async () => {
+    const invalidFilters = [
+        { min: "600", max: "500" },
+        { min: "abc" },
+        { from: "2099-06-16", to: "2099-06-15" },
+        { from: "2099-02-30" }
+    ];
+
+    for (const filters of invalidFilters) {
+        const response = await request(app)
+            .get("/api/events/search")
+            .set("Authorization", `Bearer ${token}`)
+            .query(filters);
+
+        assert.equal(response.status, 400);
+    }
+});

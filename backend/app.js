@@ -7,6 +7,7 @@ const Event = require("./Event");
 const requireAdmin = require("./requireAdmin");
 const mongoose = require("mongoose");
 const Booking = require("./Booking");
+const buildEventFilter = require("./eventSearch");
 
 const app = express();
 app.use(express.json());
@@ -307,6 +308,24 @@ app.post("/api/bookings/:id/cancel", requireAuth, async (req, res) => {
     } catch (error) {
         console.error("Cancellation failed:", error.message);
         return res.status(500).json({ message: "Could not cancel the booking." });
+    }
+});
+
+app.get("/api/events/search", requireAuth, async (req, res) => {
+    let filter;
+
+    try {
+        filter = buildEventFilter(req.query);
+    } catch (error) {
+        return res.status(400).json({ message: error.message });
+    }
+
+    try {
+        const events = await Event.find(filter).sort({ starts: 1 });
+        return res.status(200).json(events);
+    } catch (error) {
+        console.error("Event search failed:", error.message);
+        return res.status(500).json({ message: "Could not search events." });
     }
 });
 
