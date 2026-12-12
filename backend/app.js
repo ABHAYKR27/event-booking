@@ -97,4 +97,56 @@ app.get("/api/events", requireAuth, async (req, res) => {
   }
 });
 
+app.post("/api/events", requireAuth, async (req, res) => {
+  if (req.user.role !== "admin") {
+    return res.status(403).json({ message: "Admin access required." });
+  }
+
+  try {
+    const { code, name, venue, category, price, seats, starts } = req.body || {};
+
+    if (
+      typeof code !== "string" || !code.trim() ||
+      typeof name !== "string" || !name.trim() ||
+      typeof venue !== "string" || !venue.trim() ||
+      typeof category !== "string" || !category.trim()
+    ) {
+      return res.status(400).json({ message: "Code, name, venue, and category are required." });
+    }
+
+    if (typeof price !== "number" || Number.isNaN(price) || price < 0) {
+      return res.status(400).json({ message: "Price must be a non-negative number." });
+    }
+
+    if (!Number.isInteger(seats) || seats < 1) {
+      return res.status(400).json({ message: "Seats must be a positive integer." });
+    }
+
+    const startDate = new Date(starts);
+    if (!starts || Number.isNaN(startDate.getTime())) {
+      return res.status(400).json({ message: "Valid start date is required." });
+    }
+
+    const event = await Event.create({
+      code: code.trim(),
+      name: name.trim(),
+      venue: venue.trim(),
+      category: category.trim(),
+      price,
+      seats,
+      starts: startDate,
+    });
+
+    return res.status(201).json(event);
+  } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({ message: "An event with this code already exists." });
+    }
+    if (error && error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message });
+    }
+    return res.status(500).json({ message: "Unable to create event." });
+  }
+});
+
 module.exports = app;
