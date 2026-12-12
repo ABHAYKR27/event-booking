@@ -492,3 +492,122 @@ test("event search rejects an invalid price or date range", async () => {
         assert.equal(response.status, 400);
     }
 });
+
+function editEvent(event, changes, userToken) {
+    const details = {
+        code: event.code,
+        name: event.name,
+        venue: event.venue,
+        category: event.category,
+        starts: event.starts,
+        price: event.price,
+        ...changes
+    };
+
+    return request(app)
+        .put(`/api/events/${event._id}`)
+        .set("Authorization", `Bearer ${userToken}`)
+        .send(details);
+}
+
+test("an admin can change the venue and price without changing seats", async (t) => {
+    const event = await createTestEvent(t);
+
+    const response = await editEvent(
+        event,
+        { venue: "Pune", price: 650 },
+        makeAdminToken()
+    );
+
+    assert.equal(response.status, 200);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved.venue, "Pune");
+    assert.equal(saved.price, 650);
+    assert.equal(saved.seats, 10);
+});
+
+test("a customer cannot edit an event", async (t) => {
+    const event = await createTestEvent(t);
+
+    const response = await editEvent(event, { price: 1 }, token);
+
+    assert.equal(response.status, 403);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved.price, 500);
+});
+
+test("an admin cannot change an event code to another event's code", async (t) => {
+    const first = await createTestEvent(t);
+    const second = await createTestEvent(t);
+
+    const response = await editEvent(
+        second,
+        { code: first.code, price: 100 },
+        makeAdminToken()
+    );
+
+    assert.equal(response.status, 409);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ _id: new mongoose.Types.ObjectId(second._id) });
+
+    assert.equal(saved.code, second.code);
+    assert.equal(saved.price, 500);
+});
+
+
+function deleteEvent(eventId, userToken) {
+    return request(app)
+        .delete(`/api/events/${eventId}`)
+        .set("Authorization", `Bearer ${userToken}`);
+}
+
+test("an admin can delete an event with no bookings", async (t) => {
+    const event = await createTestEvent(t);
+
+    const response = await deleteEvent(event._id, makeAdminToken());
+    assert.equal(response.status, 204);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved, null);
+});
+
+test("a customer cannot delete an event", async (t) => {
+    const event = await createTestEvent(t);
+
+    const response = await deleteEvent(event._id, token);
+    assert.equal(response.status, 403);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.ok(saved, "The event should still exist");
+});
+
+test("an admin cannot delete an event with a confirmed booking", async (t) => {
+    const { eventId, bookingId } = await bookTwoTickets(t);
+
+    const response = await deleteEvent(eventId.toString(), makeAdminToken());
+    assert.equal(response.status, 409);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ _id: eventId });
+
+    assert.ok(saved, "The event should still exist");
+    assert.equal(saved.seats, 8);
+
+    // Once the customer cancels, deletion should succeed.
+    const cancelled = await cancelBooking(bookingId, token);
+    assert.equal(cancelled.status, 200);
+
+    const deleted = await deleteEvent(eventId.toString(), makeAdminToken());
+    assert.equal(deleted.status, 204);
+});
