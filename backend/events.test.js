@@ -13,7 +13,7 @@ let token;
 before(async () => {
     process.env.JWT_SECRET = randomBytes(32).toString("hex");
 
-    await mongoose.connect("mongodb://127.0.0.1:27017/event_booking_test");
+    await mongoose.connect("mongodb://localhost:27018/event_booking_test?replicaSet=bookingRS");
 
     // Login is tested separately. Here we create a signed token
     // so these tests can focus on the events route.
@@ -158,4 +158,110 @@ test("an admin cannot create an event with a negative price", async () => {
 
     const response = await createEvent(event, makeAdminToken());
     assert.equal(response.status, 400);
+});
+
+
+// Create an event for one test, then remove it when that test finishes.
+async function createTestEvent(t) {
+    const event = makeEvent();
+    const events = mongoose.connection.collection("events");
+
+    t.after(() => events.deleteMany({ code: event.code }));
+
+    const response = await createEvent(event, makeAdminToken());
+    assert.equal(response.status, 201);
+
+    return response.body;
+}
+
+function addSeats(eventId, seats, userToken) {
+    return request(app)
+        .post(`/api/events/${eventId}/add-seats`)
+        .set("Authorization", `Bearer ${userToken}`)
+        .send({ seats });
+}
+
+test("an admin can add 5 seats to an event with 10 seats", async (t) => {
+    const event = await createTestEvent(t);
+
+    const response = await addSeats(event._id, 5, makeAdminToken());
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.seats, 15);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved.seats, 15);
+});
+
+test("a customer cannot add seats", async (t) => {
+    const event = await createTestEvent(t);
+
+    // 'token' is the customer token from your existing before() block.
+    const response = await addSeats(event._id, 5, token);
+
+    assert.equal(response.status, 403);
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved.seats, 10);
+});
+
+test("invalid seat quantities leave the seat count unchanged", async (t) => {
+    const event = await createTestEvent(t);
+    const adminToken = makeAdminToken();
+
+    for (const quantity of [0, -2, 1.5, "5"]) {
+        const response = await addSeats(event._id, quantity, adminToken);
+        assert.equal(response.status, 400);
+    }
+
+    const saved = await mongoose.connection.collection("events")
+        .findOne({ code: event.code });
+
+    assert.equal(saved.seats, 10);
+});
+
+test("adding seats to a missing event returns 404", async () => {
+    const missingId = new mongoose.Types.ObjectId().toString();
+    const response = await addSeats(missingId, 5, makeAdminToken());
+
+    assert.equal(response.status, 404);
+    assert.equal(response.body.message, "Event not found.");
+});
+
+
+test("booking 2 tickets saves a ₹1000 booking and leaves 8 seats", async (t) => {
+    const event = await createTestEvent(t);
+    const eventId = new mongoose.Types.ObjectId(event._id);
+    const bookings = mongoose.connection.collection("bookings");
+
+    t.after(() => bookings.deleteMany({ eventId }));
+
+    const response = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ tickets: 2 });
+
+    assert.equal(response.status, 201);
+
+    const booking = await bookings.findOne({ eventId });
+    assert.ok(booking, "The booking should be saved in MongoDB");
+
+    const customer = jwt.verify(token, process.env.JWT_SECRET, {
+        algorithms: ["HS256"]
+    });
+
+    assert.equal(booking.userId.toString(), customer.sub);
+    assert.equal(booking.tickets, 2);
+    assert.equal(booking.totalPrice, 1000);
+    assert.equal(booking.status, "confirmed");
+    assert.ok(booking.bookedAt instanceof Date);
+
+    const updatedEvent = await mongoose.connection.collection("events")
+        .findOne({ _id: eventId });
+
+    assert.equal(updatedEvent.seats, 8);
 });

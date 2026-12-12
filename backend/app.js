@@ -1,9 +1,12 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const Event = require("./models/Event");
 const User = require("./models/User");
 const requireAuth = require("./requireAuth");
+const Event = require("./Event");
+const requireAdmin = require("./requireAdmin");
+const mongoose = require("mongoose");
+const Booking = require("./Booking");
 
 const app = express();
 app.use(express.json());
@@ -147,6 +150,98 @@ app.post("/api/events", requireAuth, async (req, res) => {
     }
     return res.status(500).json({ message: "Unable to create event." });
   }
+});
+
+
+app.post("/api/events/:id/add-seats", requireAuth, requireAdmin, async (req, res) => {
+    const eventId = req.params.id;
+    const { seats } = req.body || {};
+
+    if (!mongoose.isObjectIdOrHexString(eventId)) {
+        return res.status(400).json({ message: "Invalid event ID." });
+    }
+
+    if (!Number.isSafeInteger(seats) || seats < 1) {
+        return res.status(400).json({
+            message: "Enter a whole number of at least 1."
+        });
+    }
+
+    try {
+        const event = await Event.findByIdAndUpdate(
+            eventId,
+            { $inc: { seats: seats } },
+            { returnDocument: "after" }
+        );
+
+        if (!event) {
+            return res.status(404).json({ message: "Event not found." });
+        }
+
+        return res.status(200).json(event);
+    } catch {
+        return res.status(500).json({ message: "Could not add seats." });
+    }
+});
+
+
+app.post("/api/events/:id/book", requireAuth, async (req, res) => {
+    const eventId = req.params.id;
+    const { tickets } = req.body || {};
+
+    if (!mongoose.isObjectIdOrHexString(eventId)) {
+        return res.status(400).json({ message: "Invalid event ID." });
+    }
+
+    if (!Number.isSafeInteger(tickets) || tickets < 1) {
+        return res.status(400).json({
+            message: "Tickets must be a whole number of at least 1."
+        });
+    }
+
+    try {
+        await Booking.init();
+
+        const booking = await mongoose.connection.transaction(async (session) => {
+            const event = await Event.findOneAndUpdate(
+                {
+                    _id: eventId,
+                    starts: { $gt: new Date() },
+                    seats: { $gte: tickets }
+                },
+                { $inc: { seats: -tickets } },
+                { session, returnDocument: "after" }
+            );
+
+            if (!event) {
+                return null;
+            }
+
+            // Calculate from the saved event price, in paise first.
+            const priceInPaise = Math.round(event.price * 100);
+
+            const newBooking = new Booking({
+                userId: req.user.id,
+                eventId: event._id,
+                tickets,
+                totalPrice: (priceInPaise * tickets) / 100
+            });
+
+            await newBooking.save({ session });
+            return newBooking;
+        });
+
+        if (!booking) {
+            return res.status(409).json({
+                message: "Event unavailable, already started, or too few seats left."
+            });
+        }
+
+        return res.status(201).json(booking);
+    } catch (error) {
+        console.error("Booking failed:", error.message);
+        return res.status(500).json({ message: "Could not complete booking." });
+    }
 });
 
 module.exports = app;
