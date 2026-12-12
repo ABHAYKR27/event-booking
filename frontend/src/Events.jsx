@@ -1,64 +1,99 @@
-import { useState } from 'react'
-import { formatDate, hasStarted } from './model.mjs'
+﻿import { useState, useEffect } from "react";
+import { formatDate, hasStarted } from "./model.mjs";
+import { apiRequest } from "./api";
 
 function EventCard({ event, onBook }) {
-  const [tickets, setTickets] = useState('1')
+  const [tickets, setTickets] = useState("1");
 
   function submit(e) {
-    e.preventDefault()
-    onBook(event, Number(tickets))
+    e.preventDefault();
+    onBook(event, Number(tickets));
   }
 
-  return <article>
-    <h2>{event.name}</h2>
-    <p>{event.category} · {event.venue} · {formatDate(event.starts)}</p>
-    <p>₹{event.price} per ticket · {event.seats} seats available</p>
-    <form onSubmit={submit}>
-      <label>Tickets<input type="number" min="1" max={event.seats} required
-        value={tickets} onChange={e => setTickets(e.target.value)} /></label>
-      <button disabled={event.seats === 0 || hasStarted(event)}>Book tickets</button>
-    </form>
-  </article>
+  return (
+    <article>
+      <h2>{event.name}</h2>
+      <p>
+        {event.category} · {event.venue} · {formatDate(event.starts)}
+      </p>
+      <p>
+        ₹{event.price} per ticket · {event.seats} seats available
+      </p>
+      <form onSubmit={submit}>
+        <label>
+          Tickets
+          <input
+            type="number"
+            min="1"
+            max={event.seats}
+            required
+            value={tickets}
+            onChange={(e) => setTickets(e.target.value)}
+          />
+        </label>
+        <button disabled={event.seats === 0 || hasStarted(event)}>
+          Book tickets
+        </button>
+      </form>
+    </article>
+  );
 }
 
-export default function Events({ events, onBook }) {
-  const [filters, setFilters] = useState({})
+export default function Events({ events, token, onBook }) {
+  const [visible, setVisible] = useState(events);
+  const [error, setError] = useState("");
 
-  function search(e) {
-    e.preventDefault()
-    // Read the inputs when the customer clicks Search.
-    const values = new FormData(e.currentTarget)
-    setFilters(Object.fromEntries(values))
-  }
+  useEffect(() => {
+    setVisible(events);
+  }, [events]);
 
-  function matches(event) {
-    if (hasStarted(event)) return false
-    for (const key of ['name', 'venue', 'category']) {
-      const searchText = (filters[key] || '').trim().toLowerCase()
-      if (!event[key].toLowerCase().includes(searchText)) return false
+  async function search(e) {
+    e.preventDefault();
+    setError("");
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    const params = new URLSearchParams();
+    for (const [key, val] of Object.entries(values)) {
+      if (val && val.trim()) params.set(key, val.trim());
     }
-    const start = new Date(event.starts)
-    if (filters.from && start < new Date(filters.from + 'T00:00')) return false
-    if (filters.to && start > new Date(filters.to + 'T23:59:59.999')) return false
-    if (filters.min && event.price < Number(filters.min)) return false
-    if (filters.max && event.price > Number(filters.max)) return false
-    return true
+
+    try {
+      const query = params.toString();
+      const results = await apiRequest(
+        query ? `/api/events/search?${query}` : "/api/events",
+        { token }
+      );
+      setVisible(results);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
-  const visible = events.filter(matches)
-  return <>
-    <h1>Upcoming events</h1>
-    <form onSubmit={search} onReset={() => setFilters({})} className="filters">
-      <label>Event name<input name="name" /></label>
-      <label>Venue<input name="venue" /></label>
-      <label>Category<input name="category" /></label>
-      <label>From date<input name="from" type="date" /></label>
-      <label>To date<input name="to" type="date" /></label>
-      <label>Minimum price<input name="min" type="number" min="0" step="0.01" /></label>
-      <label>Maximum price<input name="max" type="number" min="0" step="0.01" /></label>
-      <button>Search</button><button type="reset">Clear</button>
-    </form>
-    {visible.map(event => <EventCard key={event.id} event={event} onBook={onBook} />)}
-    {visible.length === 0 && <p>No matching events.</p>}
-  </>
+  return (
+    <>
+      <h1>Upcoming events</h1>
+      <form
+        onSubmit={search}
+        onReset={() => {
+          setError("");
+          setVisible(events);
+        }}
+        className="filters"
+      >
+        <label>Event name<input name="name" /></label>
+        <label>Venue<input name="venue" /></label>
+        <label>Category<input name="category" /></label>
+        <label>From date<input name="from" type="date" /></label>
+        <label>To date<input name="to" type="date" /></label>
+        <label>Minimum price<input name="min" type="number" min="0" step="0.01" /></label>
+        <label>Maximum price<input name="max" type="number" min="0" step="0.01" /></label>
+        <button>Search</button>
+        <button type="reset">Clear</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {visible.map((event) => (
+        <EventCard key={event._id} event={event} onBook={onBook} />
+      ))}
+      {visible.length === 0 && <p>No matching events.</p>}
+    </>
+  );
 }

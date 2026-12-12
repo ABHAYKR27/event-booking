@@ -1,81 +1,130 @@
-import { useState } from 'react'
-import Auth from './Auth'
-import Events from './Events'
-import Bookings from './Bookings'
-import Admin from './Admin'
-import { firstEvent, demoUsers, canBook, changeSeats, hasStarted } from './model.mjs'
-import './booking.css'
+﻿import { useState, useEffect, useCallback } from "react";
+import Auth from "./Auth";
+import Events from "./Events";
+import Bookings from "./Bookings";
+import Admin from "./Admin";
+import { apiRequest } from "./api";
+import "./booking.css";
+
+const STORAGE_KEY = "event_booking_session";
 
 export default function App() {
-  const [page, setPage] = useState('Events')
-  const [users, setUsers] = useState(demoUsers)
-  const [user, setUser] = useState(null)
-  const [events, setEvents] = useState([firstEvent])
-  const [bookings, setBookings] = useState([])
-  const [message, setMessage] = useState('')
+  const [page, setPage] = useState("Events");
+  const [user, setUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [events, setEvents] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [message, setMessage] = useState("");
+
+  function handleLogin(account) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(account));
+    setUser(account);
+    setPage("Events");
+    setMessage("");
+  }
+
+  function handleLogout() {
+    localStorage.removeItem(STORAGE_KEY);
+    setUser(null);
+    setEvents([]);
+    setBookings([]);
+    setPage("Events");
+    setMessage("");
+  }
+
+  const refreshData = useCallback(async () => {
+    if (!user?.token) return;
+    try {
+      const [eventsData, bookingsData] = await Promise.all([
+        apiRequest("/api/events", { token: user.token }),
+        apiRequest("/api/bookings/me", { token: user.token }),
+      ]);
+      setEvents(eventsData);
+      setBookings(bookingsData);
+    } catch (err) {
+      if (err.message.toLowerCase().includes("token") || err.message.includes("401")) {
+        handleLogout();
+      } else {
+        setMessage(err.message);
+      }
+    }
+  }, [user?.token]);
+
+  useEffect(() => {
+    refreshData();
+  }, [refreshData]);
 
   function openPage(name) {
-    setPage(name)
-    setMessage('')
+    setPage(name);
+    setMessage("");
   }
 
-  function bookTickets(event, tickets) {
-    if (!canBook(event, tickets)) {
-      setMessage('Choose a valid quantity for an upcoming event.')
-      return
+  async function bookTickets(event, tickets) {
+    try {
+      await apiRequest(`/api/events/${event._id}/book`, {
+        method: "POST",
+        token: user.token,
+        body: { tickets },
+      });
+      await refreshData();
+      setMessage("Booking confirmed. Open My Bookings to see it.");
+    } catch (err) {
+      setMessage(err.message);
     }
-
-    const newBooking = {
-      id: crypto.randomUUID(),
-      eventId: event.id,
-      eventName: event.name,
-      email: user.email,
-      tickets: tickets,
-      total: Math.round(event.price * 100) * tickets / 100,
-      bookedAt: new Date().toISOString(),
-      status: 'Confirmed'
-    }
-
-    setBookings([...bookings, newBooking])
-    setEvents(changeSeats(events, event.id, -tickets))
-    setMessage('Booking confirmed. Open My Bookings to see it.')
   }
 
-  function cancelBooking(booking) {
-    const event = events.find(item => item.id === booking.eventId)
-    if (!event || hasStarted(event)) return
-    if (booking.email !== user.email || booking.status !== 'Confirmed') return
-
-    const updated = bookings.map(item => {
-      if (item.id === booking.id) return { ...item, status: 'Cancelled' }
-      return item
-    })
-
-    setBookings(updated)
-    setEvents(changeSeats(events, event.id, booking.tickets))
-    setMessage('Booking cancelled. Seats returned.')
+  async function cancelBooking(booking) {
+    try {
+      await apiRequest(`/api/bookings/${booking._id}/cancel`, {
+        method: "POST",
+        token: user.token,
+      });
+      await refreshData();
+      setMessage("Booking cancelled. Seats returned.");
+    } catch (err) {
+      setMessage(err.message);
+    }
   }
 
   if (!user) {
-    return <Auth users={users} onLogin={setUser}
-      onRegister={account => setUsers([...users, account])} />
+    return <Auth onLogin={handleLogin} />;
   }
 
-  return <main>
-    <header>
-      <strong>Event Booking</strong>
-      <nav>
-        <button onClick={() => openPage('Events')}>Events</button>
-        <button onClick={() => openPage('Bookings')}>My Bookings</button>
-        {user.role === 'admin' && <button onClick={() => openPage('Admin')}>Manage Events</button>}
-        <button onClick={() => { setUser(null); openPage('Events') }}>Log out</button>
-      </nav>
-    </header>
-    {message && <p role="status">{message}</p>}
-    {page === 'Events' && <Events events={events} onBook={bookTickets} />}
-    {page === 'Bookings' && <Bookings events={events}
-      bookings={bookings.filter(item => item.email === user.email)} onCancel={cancelBooking} />}
-    {page === 'Admin' && user.role === 'admin' && <Admin events={events}
-      setEvents={setEvents} bookings={bookings} />}
-  </main>
+  return (
+    <main>
+      <header>
+        <strong>
+          Event Booking ({user.email} · {user.role})
+        </strong>
+        <nav>
+          <button onClick={() => openPage("Events")}>Events</button>
+          <button onClick={() => openPage("Bookings")}>My Bookings</button>
+          {user.role === "admin" && (
+            <button onClick={() => openPage("Admin")}>Manage Events</button>
+          )}
+          <button onClick={handleLogout}>Log out</button>
+        </nav>
+      </header>
+      {message && <p role="status">{message}</p>}
+      {page === "Events" && (
+        <Events events={events} token={user.token} onBook={bookTickets} />
+      )}
+      {page === "Bookings" && (
+        <Bookings bookings={bookings} onCancel={cancelBooking} />
+      )}
+      {page === "Admin" && user.role === "admin" && (
+        <Admin
+          events={events}
+          token={user.token}
+          onRefresh={refreshData}
+        />
+      )}
+    </main>
+  );
 }
