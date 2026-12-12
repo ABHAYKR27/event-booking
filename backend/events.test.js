@@ -265,3 +265,167 @@ test("booking 2 tickets saves a ₹1000 booking and leaves 8 seats", async (t) =
 
     assert.equal(updatedEvent.seats, 8);
 });
+
+
+test("requesting more tickets than available leaves seats and bookings unchanged", async (t) => {
+    const event = await createTestEvent(t);
+    const eventId = new mongoose.Types.ObjectId(event._id);
+    const bookings = mongoose.connection.collection("bookings");
+
+    t.after(() => bookings.deleteMany({ eventId }));
+
+    const response = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ tickets: 11 });
+
+    assert.equal(response.status, 409);
+
+    const savedEvent = await mongoose.connection.collection("events")
+        .findOne({ _id: eventId });
+
+    assert.equal(savedEvent.seats, 10);
+    assert.equal(await bookings.countDocuments({ eventId }), 0);
+});
+
+
+test("My Bookings returns only the logged-in customer's bookings", async (t) => {
+    const event = await createTestEvent(t);
+    const eventId = new mongoose.Types.ObjectId(event._id);
+    const bookings = mongoose.connection.collection("bookings");
+
+    t.after(() => bookings.deleteMany({ eventId }));
+
+    const otherToken = jwt.sign(
+        { sub: new mongoose.Types.ObjectId().toString(), role: "customer" },
+        process.env.JWT_SECRET,
+        { algorithm: "HS256", expiresIn: "1h" }
+    );
+
+    // First customer books 2 tickets.
+    const mine = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ tickets: 2 });
+
+    assert.equal(mine.status, 201);
+
+    // Second customer books 1 ticket for the same event.
+    const other = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set("Authorization", `Bearer ${otherToken}`)
+        .send({ tickets: 1 });
+
+    assert.equal(other.status, 201);
+
+    // First customer opens My Bookings.
+    const response = await request(app)
+        .get("/api/bookings/me")
+        .set("Authorization", `Bearer ${token}`);
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.length, 1);
+
+    const booking = response.body[0];
+    assert.equal(booking._id, mine.body._id);
+    assert.equal(booking.tickets, 2);
+    assert.equal(booking.totalPrice, 1000);
+    assert.equal(booking.status, "confirmed");
+    assert.equal(booking.eventId.name, "College Music Night");
+});
+
+test("My Bookings requires login", async () => {
+    const response = await request(app).get("/api/bookings/me");
+    assert.equal(response.status, 401);
+});
+
+async function bookTwoTickets(t) {
+    const event = await createTestEvent(t);
+    const eventId = new mongoose.Types.ObjectId(event._id);
+    const bookings = mongoose.connection.collection("bookings");
+
+    t.after(() => bookings.deleteMany({ eventId }));
+
+    const response = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ tickets: 2 });
+
+    assert.equal(response.status, 201);
+
+    return { eventId, bookingId: response.body._id };
+}
+
+function cancelBooking(bookingId, customerToken) {
+    return request(app)
+        .post(`/api/bookings/${bookingId}/cancel`)
+        .set("Authorization", `Bearer ${customerToken}`);
+}
+
+
+test("cancelling a booking twice restores the seats only once", async (t) => {
+    const { eventId, bookingId } = await bookTwoTickets(t);
+
+    // Simulate two Cancel clicks reaching the server together.
+    const responses = await Promise.all([
+        cancelBooking(bookingId, token),
+        cancelBooking(bookingId, token)
+    ]);
+
+    const statuses = responses.map(response => response.status).sort();
+    assert.deepEqual(statuses, [200, 409]);
+
+    const event = await mongoose.connection.collection("events")
+        .findOne({ _id: eventId });
+
+    assert.equal(event.seats, 10);
+
+    const history = await request(app)
+        .get("/api/bookings/me")
+        .set("Authorization", `Bearer ${token}`);
+
+    assert.equal(history.status, 200);
+    const booking = history.body.find(item => item._id === bookingId);
+    assert.ok(booking, "The cancelled booking should remain in My Bookings");
+    assert.equal(booking.status, "cancelled");
+});
+
+test("another customer cannot cancel my booking", async (t) => {
+    const { eventId, bookingId } = await bookTwoTickets(t);
+
+    const otherToken = jwt.sign(
+        { sub: new mongoose.Types.ObjectId().toString(), role: "customer" },
+        process.env.JWT_SECRET,
+        { algorithm: "HS256", expiresIn: "1h" }
+    );
+
+    const response = await cancelBooking(bookingId, otherToken);
+    assert.equal(response.status, 404);
+
+    const event = await mongoose.connection.collection("events")
+        .findOne({ _id: eventId });
+
+    assert.equal(event.seats, 8);
+});
+
+test("a customer cannot cancel after the event starts", async (t) => {
+    const { eventId, bookingId } = await bookTwoTickets(t);
+    const events = mongoose.connection.collection("events");
+
+    // Move the start time into the past after making a valid booking.
+    await events.updateOne(
+        { _id: eventId },
+        { $set: { starts: new Date(Date.now() - 60000) } }
+    );
+
+    const response = await cancelBooking(bookingId, token);
+    assert.equal(response.status, 409);
+
+    const event = await events.findOne({ _id: eventId });
+    assert.equal(event.seats, 8);
+
+    const booking = await mongoose.connection.collection("bookings")
+        .findOne({ _id: new mongoose.Types.ObjectId(bookingId) });
+
+    assert.equal(booking.status, "confirmed");
+});

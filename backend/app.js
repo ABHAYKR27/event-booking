@@ -244,4 +244,70 @@ app.post("/api/events/:id/book", requireAuth, async (req, res) => {
     }
 });
 
+
+app.get("/api/bookings/me", requireAuth, async (req, res) => {
+    try {
+        const bookings = await Booking.find({ userId: req.user.id })
+            .populate("eventId", "name venue starts")
+            .sort({ bookedAt: -1 });
+
+        return res.status(200).json(bookings);
+    } catch (error) {
+        console.error("Could not load bookings:", error.message);
+        return res.status(500).json({ message: "Could not load your bookings." });
+    }
+});
+
+
+app.post("/api/bookings/:id/cancel", requireAuth, async (req, res) => {
+    const bookingId = req.params.id;
+
+    if (!mongoose.isObjectIdOrHexString(bookingId)) {
+        return res.status(400).json({ message: "Invalid booking ID." });
+    }
+
+    try {
+        const result = await mongoose.connection.transaction(async (session) => {
+            const booking = await Booking.findOne({
+                _id: bookingId,
+                userId: req.user.id
+            }).session(session);
+
+            if (!booking) {
+                return { status: 404, body: { message: "Booking not found." } };
+            }
+
+            if (booking.status === "cancelled") {
+                return { status: 409, body: { message: "Booking already cancelled." } };
+            }
+
+            const update = await Event.updateOne(
+                {
+                    _id: booking.eventId,
+                    starts: { $gt: new Date() }
+                },
+                { $inc: { seats: booking.tickets } },
+                { session }
+            );
+
+            if (update.matchedCount === 0) {
+                return {
+                    status: 409,
+                    body: { message: "This event is no longer available for cancellation." }
+                };
+            }
+
+            booking.status = "cancelled";
+            await booking.save({ session });
+
+            return { status: 200, body: booking };
+        });
+
+        return res.status(result.status).json(result.body);
+    } catch (error) {
+        console.error("Cancellation failed:", error.message);
+        return res.status(500).json({ message: "Could not cancel the booking." });
+    }
+});
+
 module.exports = app;
