@@ -31,3 +31,8 @@ export function parseJwtUser(token, email = "") {
     return null;
   }
 }
+
+export const adminService = {
+  getStats: (token) => apiRequest("/api/admin/stats", { token }),
+  getAllBookings: (token) => apiRequest("/api/admin/bookings", { token }),
+};

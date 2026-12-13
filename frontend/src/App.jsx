@@ -1,10 +1,10 @@
 ﻿import { useState, useEffect, useCallback } from "react";
-import Auth from "./Auth";
-import Events from "./Events";
-import Bookings from "./Bookings";
-import Admin from "./Admin";
-import { apiRequest } from "./api";
-import "./booking.css";
+import Navbar from "./components/Navbar";
+import AuthPage from "./pages/AuthPage";
+import EventsPage from "./pages/EventsPage";
+import BookingsPage from "./pages/BookingsPage";
+import AdminDashboard from "./pages/AdminDashboard";
+import { apiRequest } from "./services/api";
 
 const STORAGE_KEY = "event_booking_session";
 
@@ -25,7 +25,7 @@ export default function App() {
   function handleLogin(account) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(account));
     setUser(account);
-    setPage("Events");
+    setPage(account.role === "admin" ? "Admin" : "Events");
     setMessage("");
   }
 
@@ -73,7 +73,7 @@ export default function App() {
         body: { tickets },
       });
       await refreshData();
-      setMessage("Booking confirmed. Open My Bookings to see it.");
+      setMessage("Booking confirmed! Open My Bookings to view details.");
     } catch (err) {
       setMessage(err.message);
     }
@@ -86,45 +86,55 @@ export default function App() {
         token: user.token,
       });
       await refreshData();
-      setMessage("Booking cancelled. Seats returned.");
+      setMessage("Booking cancelled and seats returned.");
     } catch (err) {
       setMessage(err.message);
     }
   }
 
   if (!user) {
-    return <Auth onLogin={handleLogin} />;
+    return <AuthPage onLogin={handleLogin} />;
   }
 
   return (
-    <main>
-      <header>
-        <strong>
-          Event Booking ({user.email} · {user.role})
-        </strong>
-        <nav>
-          <button onClick={() => openPage("Events")}>Events</button>
-          <button onClick={() => openPage("Bookings")}>My Bookings</button>
-          {user.role === "admin" && (
-            <button onClick={() => openPage("Admin")}>Manage Events</button>
-          )}
-          <button onClick={handleLogout}>Log out</button>
-        </nav>
-      </header>
-      {message && <p role="status">{message}</p>}
-      {page === "Events" && (
-        <Events events={events} token={user.token} onBook={bookTickets} />
-      )}
-      {page === "Bookings" && (
-        <Bookings bookings={bookings} onCancel={cancelBooking} />
-      )}
-      {page === "Admin" && user.role === "admin" && (
-        <Admin
-          events={events}
-          token={user.token}
-          onRefresh={refreshData}
-        />
-      )}
-    </main>
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <Navbar
+        user={user}
+        activePage={page}
+        onNavigate={openPage}
+        onLogout={handleLogout}
+      />
+
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        {message && (
+          <div
+            role="status"
+            className="mb-6 flex items-center justify-between rounded-xl border border-teal-500/30 bg-teal-500/10 px-4 py-3 text-sm text-teal-200"
+          >
+            <span>{message}</span>
+            <button
+              onClick={() => setMessage("")}
+              className="text-xs font-semibold text-teal-300 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {page === "Events" && (
+          <EventsPage events={events} token={user.token} onBook={bookTickets} />
+        )}
+        {page === "Bookings" && (
+          <BookingsPage bookings={bookings} onCancel={cancelBooking} />
+        )}
+        {page === "Admin" && user.role === "admin" && (
+          <AdminDashboard
+            events={events}
+            token={user.token}
+            onRefresh={refreshData}
+          />
+        )}
+      </main>
+    </div>
   );
 }
